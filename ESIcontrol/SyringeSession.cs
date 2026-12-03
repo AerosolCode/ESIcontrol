@@ -36,6 +36,26 @@ namespace ESIcontrol
             _pump.SetRate(rateMlMin, RateUnit);
         }
 
+        /// <summary>
+        /// 先押しの速さ。CSV で量と速さを指定した条件は、どのシリンジでも µL/min（UM）で送る。
+        /// 指定がなければ変更前と同じ（補充の速さ、legacy では MM）。
+        /// </summary>
+        public void SetPushRate(ConditionPoint c)
+        {
+            if (c.PushByVolume)
+                _pump.SetRate(c.PushRateMlMin, "UM");
+            else
+                SetRate(c.PushRateMlMin);
+        }
+
+        /// <summary>VOL で止める方式：先押しの量を VOL に入れる（単位は µL に固定済み）。</summary>
+        public void SetPushVolume(ConditionPoint c)
+        {
+            if (IsLegacy)
+                throw new InvalidOperationException("Volume push mode is not available for legacy_5.0.");
+            _pump.SetVolumeUl(c.PushVolumeMl * 1000.0);
+        }
+
         /// <summary>各条件の頭で送る「Volume to be Dispensed」（ポンプが自分で止まる量）。</summary>
         public void SetVolumeLimit()
         {
@@ -113,7 +133,7 @@ namespace ESIcontrol
     /// <summary>
     /// 開始前の検査（legacy では行わない＝今の動き）。どれかに当たれば開始しない。
     ///   ・各条件の補充量（送液＋先押し）が容量の 90% を超える
-    ///   ・補充（＝先押し）・送液の流量が、選んだシリンジでポンプの出せる範囲に入らない、または丸めずに送れない
+    ///   ・補充・先押し・送液の流量が、選んだシリンジでポンプの出せる範囲に入らない、または丸めずに送れない
     /// </summary>
     internal static class SyringePlanCheck
     {
@@ -136,8 +156,10 @@ namespace ESIcontrol
                 if (fillUl > limit + 1e-9)
                     problems.Add(at + $"補充量 {fillUl:0.###} µL が容量 {capacity:0.###} µL の 90%（{limit:0.###} µL）を超える");
 
-                // 先押しは補充と同じ流量で押す（変更前の動き）ので、補充の流量の検査に含まれる
                 AddRate(problems, at, "補充の流量", c.FlowRateWithdrawMlMin, syringe.DiameterMm);
+                // 先押しの速さ（CSV で指定がなければ補充と同じなので、上の検査に含まれる）
+                if (c.PushByVolume)
+                    AddRate(problems, at, "先押しの流量", c.PushRateMlMin, syringe.DiameterMm);
                 AddRate(problems, at, "送液の流量", c.FlowRateInfuseMlMin, syringe.DiameterMm);
             }
             return problems;

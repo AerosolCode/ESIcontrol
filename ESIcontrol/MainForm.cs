@@ -45,6 +45,9 @@ namespace ESIcontrol
         private SyringeSession _syringeSession;
         private ConditionRecordWriter _conditionRecords;
 
+        /// <summary>先押しの止め方（App.config の PushStopMode。既定 Time＝今の動き）。</summary>
+        internal PushStopMode PushStop { get; set; }
+
         public MainForm() : this(null)
         {
         }
@@ -69,6 +72,7 @@ namespace ESIcontrol
             _syringes = SyringeCatalog.Load(SyringeCatalog.DefaultPath, AppendLog);
             cmbSyringe.Items.AddRange(_syringes.ToArray());
             cmbSyringe.SelectedIndex = 0;
+            PushStop = EsiSettings.ReadEnum(EsiSettings.PushStopModeKey, PushStopMode.Time, AppendLog);
 
             try
             {
@@ -214,6 +218,8 @@ namespace ESIcontrol
                 $"Q withdraw    : {c.FlowRateWithdrawMlMin:F3} mL/min\r\n" +
                 $"t infuse      : {c.TimeInfuseMs * 0.001:F1} s\r\n" +
                 $"t offset      : {c.TimeInfuseOffsetMs * 0.001:F1} s\r\n" +
+                $"V push        : {c.PushVolumeMl * 1000.0:0.###} uL @ {c.PushRateMlMin * 1000.0:0.###} uL/min" +
+                (c.PushByVolume ? " (CSV)" : " (offset time)") + "\r\n" +
                 $"t withdraw    : {c.TimeWithdrawMs * 0.001:F1} s\r\n" +
                 $"V infuse total: {c.InfuseVolumeMl:F3} mL\r\n" +
                 $"V withdraw    : {c.WithdrawVolumeMl:F3} mL\r\n" +
@@ -444,6 +450,10 @@ namespace ESIcontrol
                     _syringeSession = new SyringeSession(_pump, syringe, AppendLog);
                     AppendLog("Syringe: " + syringe);
                     List<string> problems = SyringePlanCheck.Check(syringe, conditions);
+                    PushStopMode pushStop = PushStop;
+                    AppendLog("Push stop mode: " + pushStop);
+                    if (pushStop == PushStopMode.Volume && syringe.Legacy)
+                        problems.Add("PushStopMode=Volume は legacy_5.0 では使えない（量の単位が確かめられないため）");
                     if (problems.Count > 0)
                     {
                         foreach (string p in problems)
@@ -517,15 +527,30 @@ namespace ESIcontrol
                         AppendLog($"HV enabled at {c.HvKv:F3} kV");
 
                         // Infuse（オフセット送り）
+                        // CSV に pushVolumeUl・pushRateUlMin がなければ、今と同じ（補充の速さで timeInfuseOffset だけ押す）。
+                        bool stopByVolume = pushStop == PushStopMode.Volume && c.PushByVolume;
+                        AppendLog(
+                            $"Infuse offset: syringe={syringe.Name}, " +
+                            $"V={c.PushVolumeMl * 1000.0:0.###} uL, rate={c.PushRateMlMin * 1000.0:0.###} uL/min, " +
+                            $"t={c.TimeInfuseOffsetMs * 0.001:0.000} s, " +
+                            (c.PushByVolume ? "from pushVolumeUl/pushRateUlMin" : "from timeInfuseOffset at withdraw rate") +
+                            (stopByVolume ? ", stopped by pump volume (VOL)" : ", stopped by time"));
                         _pump.ClearInfuseDispensed();
                         _pump.SetDirectionInfuse();
                         _valve.Change(_infusePosition);
                         SetPhase("Infuse offset");
-                        _syringeSession.SetRate(c.FlowRateWithdrawMlMin);
+                        if (stopByVolume)
+                            _syringeSession.SetPushVolume(c);
+                        _syringeSession.SetPushRate(c);
                         _pump.Run();
-                        await Task.Delay(c.TimeInfuseOffsetMs, token);
+                        await Task.Delay(
+                            c.TimeInfuseOffsetMs + (stopByVolume ? EsiSettings.PushVolumeModeMarginMs : 0), token);
+                        if (stopByVolume)
+                            LogPushDispensed(c);
                         _pump.Stop();
                         _pump.Stop();
+                        if (stopByVolume)
+                            _syringeSession.SetVolumeLimit();   // 送液の窓に向けて VOL を容量に戻す
 
                         await RunInfuseWindowAsync(
                             c,
@@ -604,7 +629,26 @@ namespace ESIcontrol
                 ["timeInfuseOffsetMs"] = c.TimeInfuseOffsetMs,
                 ["infuseVolumeMl"] = c.InfuseVolumeMl,
                 ["withdrawVolumeMl"] = c.WithdrawVolumeMl,
+                ["pushVolumeUl"] = c.PushVolumeMl * 1000.0,
+                ["pushRateUlMin"] = c.PushRateMlMin * 1000.0,
+                ["pushSpecifiedByCsv"] = c.PushByVolume,
+                ["pushStopMode"] = (PushStop == PushStopMode.Volume && c.PushByVolume) ? "Volume" : "Time",
             };
+        }
+
+        /// <summary>VOL で止める方式のとき、ポンプの積算量（DIS）を読んでログに出す。</summary>
+        private void LogPushDispensed(ConditionPoint c)
+        {
+            try
+            {
+                PumpController.DispensedVolume d = _pump.GetDispensed();
+                AppendLog($"Infuse offset dispensed (DIS): {d.InfuseMl * 1000.0:0.###} uL " +
+                          $"(target {c.PushVolumeMl * 1000.0:0.###} uL, raw {d.Raw})");
+            }
+            catch (Exception ex)
+            {
+                AppendLog("Infuse offset dispensed volume could not be read: " + ex.Message);
+            }
         }
 
         public async Task BalanceWithdrawToZeroAsync(double correctionRateMlMin, double toleranceMl, Action<string> log)
@@ -728,6 +772,16 @@ namespace ESIcontrol
                     cp.SmpsDwellSec = ParseDoubleOpt(f, col, "dwellTimeSec", cp.SmpsDwellSec);
                     cp.SmpsSettlingSec = ParseDoubleOpt(f, col, "settlingTimeSec", cp.SmpsSettlingSec);
 
+                    // 先押しを量と速さで指定（任意。2 列とも書いたときだけ有効。timeInfuseOffset は使わない）
+                    bool hasPushVolume = HasValue(f, col, "pushVolumeUl");
+                    bool hasPushRate = HasValue(f, col, "pushRateUlMin");
+                    if (hasPushVolume != hasPushRate)
+                        throw new Exception("pushVolumeUl and pushRateUlMin must be given together.");
+                    if (hasPushVolume)
+                        cp.ApplyPushVolumeAndRate(
+                            ParseDouble(f, col, "pushVolumeUl"),
+                            ParseDouble(f, col, "pushRateUlMin"));
+
                     cp.Validate();
 
                     list.Add(cp);
@@ -767,6 +821,13 @@ namespace ESIcontrol
             // 300000 のような整数のほか 3e5 等も許容
             return (int)Math.Round(
                 double.Parse(fields[idx], NumberStyles.Float, CultureInfo.InvariantCulture));
+        }
+
+        private static bool HasValue(string[] fields, Dictionary<string, int> col, string name)
+        {
+            if (!col.ContainsKey(name)) return false;
+            int idx = col[name];
+            return idx < fields.Length && !string.IsNullOrWhiteSpace(fields[idx]);
         }
 
         private static double ParseDoubleOpt(string[] fields, Dictionary<string, int> col, string name, double def)
@@ -958,6 +1019,11 @@ namespace ESIcontrol
         public double InfuseVolumeMl;
         public double WithdrawVolumeMl;
 
+        // 先押し（Infuse offset）。既定は変更前と同じ「補充の速さで TimeInfuseOffsetMs だけ押す」。
+        public double PushRateMlMin;   // 先押しの速さ [mL/min]
+        public double PushVolumeMl;    // 先押しの量 [mL]
+        public bool PushByVolume;      // CSV の pushVolumeUl・pushRateUlMin で指定したとき true
+
         public double HvKv;
         public int WithdrawPosition;
         public double GasFlowLpm;
@@ -996,6 +1062,42 @@ namespace ESIcontrol
             InfuseVolumeMl =
                 FlowRateInfuseMlMin * TimeInfuseMs / 60000.0 +
                 FlowRateWithdrawMlMin * TimeInfuseOffsetMs / 60000.0;
+            WithdrawVolumeMl = FlowRateWithdrawMlMin * (double)(TimeWithdrawMs) / 60000.0;
+
+            PushRateMlMin = FlowRateWithdrawMlMin;
+            PushVolumeMl = FlowRateWithdrawMlMin * TimeInfuseOffsetMs / 60000.0;
+            PushByVolume = false;
+        }
+
+        /// <summary>
+        /// 先押しを量 [µL] と速さ [µL/min] で決める。押す時間 = 量 ÷ 速さ。
+        /// 補充（TimeWithdrawMs・InfuseVolumeMl・WithdrawVolumeMl）も同じ量で計算し直す。
+        /// 量と速さは体積で送るので、内径の換算はポンプが行い、どのシリンジでも同じ量・速さになる。
+        /// </summary>
+        public void ApplyPushVolumeAndRate(double pushVolumeUl, double pushRateUlMin)
+        {
+            RequireFinite(pushVolumeUl, "pushVolumeUl");
+            RequireFinite(pushRateUlMin, "pushRateUlMin");
+            if (pushVolumeUl < 0.0)
+                throw new InvalidOperationException("pushVolumeUl must not be negative.");
+            if (pushRateUlMin <= 0.0)
+                throw new InvalidOperationException("pushRateUlMin must be positive.");
+            if (!PumpLimits.IsSendableNumber(pushRateUlMin))
+                throw new InvalidOperationException(
+                    "pushRateUlMin cannot be sent exactly as RAT ... UM (max 4 digits, 3 decimals).");
+            if (!PumpLimits.IsSendableNumber(pushVolumeUl))
+                throw new InvalidOperationException(
+                    "pushVolumeUl cannot be sent exactly as VOL (max 4 digits, 3 decimals).");
+
+            PushByVolume = true;
+            PushVolumeMl = pushVolumeUl / 1000.0;
+            PushRateMlMin = pushRateUlMin / 1000.0;
+            TimeInfuseOffsetMs = (int)Math.Round(pushVolumeUl / pushRateUlMin * 60000.0);
+
+            // 補充は「送液の量」＋「先押しの量」を補充の速さで吸う（変更前の式の先押し分を量で置き換えたもの）
+            TimeWithdrawMs = (int)(TimeInfuseMs * FlowRateInfuseMlMin / FlowRateWithdrawMlMin * 1.00) +
+                             (int)Math.Round(PushVolumeMl / FlowRateWithdrawMlMin * 60000.0);
+            InfuseVolumeMl = FlowRateInfuseMlMin * TimeInfuseMs / 60000.0 + PushVolumeMl;
             WithdrawVolumeMl = FlowRateWithdrawMlMin * (double)(TimeWithdrawMs) / 60000.0;
         }
 
