@@ -93,5 +93,25 @@ namespace ESIcontrol.Tests
             Assert.True(run.Log.Contains("送り込みの流量 50 µL/min") && run.Log.Contains("Sequence not started."), "検査のログ");
             Assert.True(!run.Commands.Contains("PUMP CLD WDR"), "補充しない");
         }
+
+        [Test]
+        public static void 例のCSV_50uL_1uLmin_最初の行だけ送り込み_最後まで動く()
+        {
+            string csv = File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data", "example_50uL_1uLmin_prime.csv"));
+            List<ConditionPoint> parsed = MainForm.LoadConditionsFromCsv(
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data", "example_50uL_1uLmin_prime.csv"), _ => { });
+            Assert.Equal(3, parsed.Count, "3 \u884C\u8AAD\u3081\u308B");
+            Assert.True(parsed[0].HasPrime && !parsed[1].HasPrime && !parsed[2].HasPrime, "\u9001\u308A\u8FBC\u307F\u306F 1 \u884C\u76EE\u3060\u3051");
+            Assert.Equal(180000, parsed[0].TimeInfuseMs, "\u9001\u6DB2 180 s\uFF081 \u00B5L/min \u3067 3 \u00B5L\uFF09");
+            // \u5B9F\u6642\u9593\u3067\u5F85\u305F\u306A\u3044\u3088\u3046\u3001\u30C6\u30B9\u30C8\u3067\u306F\u9001\u6DB2\u306E\u6642\u9593\u3060\u3051 1.5 s \u306B\u7E2E\u3081\u3066\u6700\u5F8C\u307E\u3067\u52D5\u304B\u3059
+            csv = csv.TrimStart('\uFEFF').Replace(",180000,", ",1500,");
+            SequenceRun run = SequenceHarness.Run(csv, new FakePump(), beforeStart: f => Assert.True(f.SelectSyringe("Hamilton_50uL"), "選択"));
+            string[] lines = run.Log.Split('\n');
+            Assert.True(run.Log.Contains("Sequence finished."), "最後まで終わる（" + lines.LastOrDefault() + "）");
+            Assert.True(run.Log.Contains("Prime: V=4 uL at 40 uL/min in 1 stroke(s)"), "1 行目の送り込み");
+            Assert.Equal(1, lines.Count(l => l.Contains("Prime: V=")), "送り込みは 1 行目だけ");
+            string[] records = File.ReadAllLines(Directory.GetFiles(AppPaths.EsiLogDirectory, "conditions_*.jsonl").Single());
+            Assert.Equal(3, records.Length, "3 条件");
+        }
     }
 }

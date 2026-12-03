@@ -31,7 +31,7 @@ dotnet run -c Release -- Push    # 名前に "Push" を含むテストだけ
 | LegacyBehaviorTests.cs | 既定の設定と既存の列だけの CSV（40c・43a）で、命令の列・CSV の読み込みの数値が変更前と同じ |
 | SyringeTests.cs | シリンジの登録表、DIA の送信と読み返し、50 µL で VOL が µL・容量 50、補充量が 45 µL を超える CSV や流量が範囲外の CSV では開始しない |
 | PushTests.cs | 先押し 4 µL・50 µL/min → 4.8 s、1.0 mL と 50 µL で同じ量・速さ・時間、VOL で止める方式、CSV の列のエラー |
-| PrimeTests.cs | 送り込み：CSV の列、容量の 90% を超える量を等分して何回かに分ける、命令の列（HV はオフのまま）、流量が範囲外なら開始しない |
+| PrimeTests.cs | 送り込み：CSV の列、容量の 90% を超える量を等分して何回かに分ける、命令の列（HV はオフのまま）、流量が範囲外なら開始しない、例の CSV（data/example_50uL_1uLmin_prime.csv）が最後まで動く |
 
 ## 追加した設定と CSV の列（どれも、なければ今と同じ動き）
 
