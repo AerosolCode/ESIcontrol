@@ -3,3 +3,5 @@ packages
 ESIcontrol/bin
 ESIcontrol/obj
 ESIcontrol/Properties
+ESIcontrol.Tests/bin
+ESIcontrol.Tests/obj

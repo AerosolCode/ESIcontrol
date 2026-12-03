@@ -24,6 +24,8 @@
             this.txtLog = new System.Windows.Forms.TextBox();
             this.txtCurrentCondition = new System.Windows.Forms.TextBox();
             this.lblPhase = new System.Windows.Forms.Label();
+            this.lblSyringe = new System.Windows.Forms.Label();
+            this.cmbSyringe = new System.Windows.Forms.ComboBox();
             this.SuspendLayout();
             // 
             // btnStartSequence
@@ -74,9 +76,29 @@
             this.lblPhase.TabIndex = 4;
             this.lblPhase.Text = "label1";
             //
+            // lblSyringe
+            //
+            this.lblSyringe.AutoSize = true;
+            this.lblSyringe.Location = new System.Drawing.Point(328, 26);
+            this.lblSyringe.Name = "lblSyringe";
+            this.lblSyringe.Size = new System.Drawing.Size(44, 12);
+            this.lblSyringe.TabIndex = 5;
+            this.lblSyringe.Text = "Syringe";
+            //
+            // cmbSyringe
+            //
+            this.cmbSyringe.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
+            this.cmbSyringe.FormattingEnabled = true;
+            this.cmbSyringe.Location = new System.Drawing.Point(380, 22);
+            this.cmbSyringe.Name = "cmbSyringe";
+            this.cmbSyringe.Size = new System.Drawing.Size(305, 20);
+            this.cmbSyringe.TabIndex = 6;
+            //
             // MainForm
             // 
             this.ClientSize = new System.Drawing.Size(1050, 450);
+            this.Controls.Add(this.cmbSyringe);
+            this.Controls.Add(this.lblSyringe);
             this.Controls.Add(this.lblPhase);
             this.Controls.Add(this.txtCurrentCondition);
             this.Controls.Add(this.txtLog);
@@ -91,5 +113,7 @@
 
         private System.Windows.Forms.TextBox txtCurrentCondition;
         private System.Windows.Forms.Label lblPhase;
+        private System.Windows.Forms.Label lblSyringe;
+        private System.Windows.Forms.ComboBox cmbSyringe;
     }
 }
