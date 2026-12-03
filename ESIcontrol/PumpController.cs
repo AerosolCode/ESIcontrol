@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 
 namespace ESIcontrol
 {
-    public class PumpController : IDisposable
+    public class PumpController : IPumpCommands
     {
         private SerialPort _port;
 
@@ -21,7 +21,7 @@ namespace ESIcontrol
 
         public DispensedVolume GetDispensed()
         {
-            string s = SendAndRead("DIS");
+            string s = SendAndRead(PumpCommandText.QueryDispensed);
 
             if (string.IsNullOrWhiteSpace(s))
                 throw new Exception("DIS returned empty response.");
@@ -66,59 +66,72 @@ namespace ESIcontrol
 
         public void SetRate(double valueMlMin, string Unit)
         {
-            if(Unit == "UM")
-            {
-                Send(string.Format("RAT {0:0.###} UM", valueMlMin * 1000));
-            }
-            else
-            {
-                Send(string.Format("RAT {0:0.###} MM", valueMlMin));
-            }
+            Send(PumpCommandText.Rate(valueMlMin, Unit));
         }
 
         public void Run()
         {
-            Send("RUN");
+            Send(PumpCommandText.Run);
         }
 
         public void SetVolumeMl(double volumeMl)
         {
-            Send(string.Format("VOL {0:0.###}", volumeMl));
+            Send(PumpCommandText.Volume(volumeMl));
         }
 
         public void ClearWithdrawDispensed()
         {
-            Send("CLD WDR");
+            Send(PumpCommandText.ClearWithdraw);
         }
 
         public void ClearInfuseDispensed()
         {
-            Send("CLD INF");
+            Send(PumpCommandText.ClearInfuse);
         }
 
         public void Stop()
         {
-            Send("STP");
+            Send(PumpCommandText.Stop);
+        }
+
+        public void SetVolumeUl(double volumeUl)
+        {
+            Send(PumpCommandText.Volume(volumeUl));
+        }
+
+        public void SetVolumeUnits(string units)
+        {
+            Send(PumpCommandText.VolumeUnits(units));
+        }
+
+        public string QueryDiameter()
+        {
+            return SendAndRead(PumpCommandText.QueryDiameter);
+        }
+
+        public string QueryVolume()
+        {
+            return SendAndRead(PumpCommandText.QueryVolume);
         }
 
         public void Diameter(double valueMM)
         {
-            Send(string.Format("DIA {0:0.###}", valueMM));
+            Send(PumpCommandText.Diameter(valueMM));
         }
 
         public void SetDirectionWithdraw()
         {
-            Send("DIR WDR");
+            Send(PumpCommandText.DirectionWithdraw);
         }
 
         public void SetDirectionInfuse()
         {
-            Send("DIR INF");
+            Send(PumpCommandText.DirectionInfuse);
         }
 
         public string GetVersion()
         {
-            String s = SendAndRead("DIS");
+            String s = SendAndRead(PumpCommandText.QueryDispensed);
             return s;
         }
 

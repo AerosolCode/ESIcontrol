@@ -16,9 +16,9 @@ namespace ESIcontrol
 {
     public partial class MainForm : Form
     {
-        private PumpController _pump;
+        private IPumpCommands _pump;
         private HvController _hv;
-        private ValveController _valve;
+        private IValveCommands _valve;
         private BufferedAiLogger _aiLogger;
         private CameraRecordEvent _camera;
         private SmpsRecordEvent _smps;
@@ -40,7 +40,28 @@ namespace ESIcontrol
         private int _smpsIntervalMs = 300000;     // Y: infuse区間中のSMPS記録間隔[ms]
         private const int DmaSafetyMarginMs = 30000;
 
-        public MainForm()
+        // シリンジの登録表（syringes.json）と、実行中のシーケンスで使っているシリンジ
+        private readonly List<SyringeDefinition> _syringes;
+        private SyringeSession _syringeSession;
+        private ConditionRecordWriter _conditionRecords;
+
+        /// <summary>先押しの止め方（App.config の PushStopMode。既定 Time＝今の動き）。</summary>
+        internal PushStopMode PushStop { get; set; }
+
+        /// <summary>カメラが失敗したときの方針（App.config の CameraFailurePolicy、既定 Stop＝今の動き）。</summary>
+        internal CameraFailurePolicy CameraPolicy { get; set; }
+        private CameraOutcome _lastCameraOutcome;   // Continue のときの、この条件のカメラの結果
+        private string _cameraStateBefore;          // 条件の前に読んだ Camera/status.json の state
+
+        public MainForm() : this(null)
+        {
+        }
+
+        /// <summary>
+        /// devices を渡すと、ポンプ・バルブをその実装に差し替える（機器なしのテスト用）。
+        /// 通常の起動は引数なしの MainForm() で、従来どおり COM7 / COM5 に接続する。
+        /// </summary>
+        internal MainForm(DeviceOverrides devices)
         {
             InitializeComponent();
             btnStartSequence.Enabled = false;
@@ -52,10 +73,17 @@ namespace ESIcontrol
                 "ESIcontrol_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".log"
             );
 
+            // シリンジの選択欄。既定は先頭の legacy_5.0（今の動き）。
+            _syringes = SyringeCatalog.Load(SyringeCatalog.DefaultPath, AppendLog);
+            cmbSyringe.Items.AddRange(_syringes.ToArray());
+            cmbSyringe.SelectedIndex = 0;
+            PushStop = EsiSettings.ReadEnum(EsiSettings.PushStopModeKey, PushStopMode.Time, AppendLog);
+            CameraPolicy = EsiSettings.ReadEnum(EsiSettings.CameraFailurePolicyKey, CameraFailurePolicy.Stop, AppendLog);
+
             try
             {
                 // 起動時に自動接続
-                _pump = new PumpController("COM7");
+                _pump = devices?.Pump ?? new PumpController("COM7");
                 _hv = new HvController("Dev4/ao1", "Dev4/port0/line0");
                 _hv.Initialize();
                 AppendLog("HV controller initialized.");
@@ -64,7 +92,7 @@ namespace ESIcontrol
                 _mfc.Initialize();
                 AppendLog("MFC controller initialized.");
 
-                _valve = new ValveController("COM5");
+                _valve = devices?.Valve ?? new ValveController("COM5");
                 _aiLogger = new BufferedAiLogger(
                     new string[] { "Dev4/ai0", "Dev4/ai1", "Dev4/ai2", "Dev4/ai3" },
                     100.0,
@@ -179,6 +207,7 @@ namespace ESIcontrol
                 $"Condition {index} / {total}\r\n" +
                 $"Experiment     : {experimentId ?? "--"}\r\n" +
                 $"Condition ID   : {conditionId ?? "--"}\r\n" +
+                $"Syringe        : {_syringeSession?.Syringe?.ToString() ?? "--"}\r\n" +
                 $"Operation      : {operationPhase}\r\n" +
                 $"Infuse elapsed : {infuseElapsedSec:F1} s\r\n" +
                 $"Infuse remain  : {Math.Max(0.0, infuseRemainingSec):F1} s\r\n" +
@@ -195,6 +224,8 @@ namespace ESIcontrol
                 $"Q withdraw    : {c.FlowRateWithdrawMlMin:F3} mL/min\r\n" +
                 $"t infuse      : {c.TimeInfuseMs * 0.001:F1} s\r\n" +
                 $"t offset      : {c.TimeInfuseOffsetMs * 0.001:F1} s\r\n" +
+                $"V push        : {c.PushVolumeMl * 1000.0:0.###} uL @ {c.PushRateMlMin * 1000.0:0.###} uL/min" +
+                (c.PushByVolume ? " (CSV)" : " (offset time)") + "\r\n" +
                 $"t withdraw    : {c.TimeWithdrawMs * 0.001:F1} s\r\n" +
                 $"V infuse total: {c.InfuseVolumeMl:F3} mL\r\n" +
                 $"V withdraw    : {c.WithdrawVolumeMl:F3} mL\r\n" +
@@ -233,7 +264,7 @@ namespace ESIcontrol
             _smps.BeginBatch();
 
             var dmaState = new DmaScheduleState();
-            _pump.SetRate(c.FlowRateInfuseMlMin, "MM");
+            _syringeSession.SetRate(c.FlowRateInfuseMlMin);
 
             var infuseClock = Stopwatch.StartNew();
             _pump.Run();
@@ -289,7 +320,18 @@ namespace ESIcontrol
 
             // 次条件はDMAのHVがOFFになり、done/errorへ移動するまで開始しない。
             await dmaTask;
-            await _camera.WaitForPublishedCommandsAsync(TimeSpan.FromSeconds(60), token);
+            if (CameraPolicy == CameraFailurePolicy.Continue)
+            {
+                _lastCameraOutcome = await _camera.CollectOutcomeAsync(TimeSpan.FromSeconds(60), token);
+                if (!_lastCameraOutcome.Ok)
+                    AppendLog("WARNING: camera failed in this condition; continuing (CameraFailurePolicy=Continue): " +
+                              _lastCameraOutcome.Describe());
+            }
+            else
+            {
+                // 今の動き：失敗・時間切れは例外でシーケンス全体を止める
+                await _camera.WaitForPublishedCommandsAsync(TimeSpan.FromSeconds(60), token);
+            }
             SetPhase("Infuse complete");
 
             dmaState.Snapshot(out string finalDmaStatus, out int finalCompleted, out string finalCommandId);
@@ -358,6 +400,26 @@ namespace ESIcontrol
 
         private async void btnStartSequence_Click(object sender, EventArgs e)
         {
+            await RunSequenceAsync();
+        }
+
+        /// <summary>画面のシリンジの選択を名前で変える（テスト用）。見つからなければ false。</summary>
+        internal bool SelectSyringe(string name)
+        {
+            foreach (object item in cmbSyringe.Items)
+            {
+                if (item is SyringeDefinition s && string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    cmbSyringe.SelectedItem = item;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>シーケンス本体（Start ボタンの処理）。テストからも呼べるように分けた。</summary>
+        internal async Task RunSequenceAsync()
+        {
             if (!_initialized)
             {
                 AppendLog("Sequence cannot start because initialization did not complete.");
@@ -377,6 +439,8 @@ namespace ESIcontrol
 
             _sequenceRunning = true;
             btnStartSequence.Enabled = false;
+            SyringeDefinition syringe = cmbSyringe.SelectedItem as SyringeDefinition ?? SyringeCatalog.CreateLegacy();
+            cmbSyringe.Enabled = false;   // シーケンス中はシリンジを変えられない
             string experimentId = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + "_" +
                 Guid.NewGuid().ToString("N").Substring(0, 8);
 
@@ -384,11 +448,12 @@ namespace ESIcontrol
             // 後始末は finally の1経路に集約する（STOP/正常終了/例外いずれでもここを通る）。
             _sequenceTask = Task.Run(async () =>
             {
+                bool syringePrepared = false;
                 try
                 {
                     string conditionsCsvPath = AppPaths.ConditionsCsv;
 
-                    List<ConditionPoint> conditions = LoadConditionsFromCsv(conditionsCsvPath);
+                    List<ConditionPoint> conditions = LoadConditionsFromCsv(conditionsCsvPath, AppendLog);
 
                     AppendLog($"Loaded {conditions.Count} condition(s) from {Path.GetFullPath(conditionsCsvPath)}");
 
@@ -397,6 +462,31 @@ namespace ESIcontrol
                         AppendLog("No conditions to run. Aborting.");
                         return;
                     }
+
+                    // シリンジ：legacy_5.0 なら命令は変更前と同じ。それ以外は開始前の検査と DIA・単位の読み返し。
+                    _syringeSession = new SyringeSession(_pump, syringe, AppendLog);
+                    AppendLog("Syringe: " + syringe);
+                    List<string> problems = SyringePlanCheck.Check(syringe, conditions);
+                    PushStopMode pushStop = PushStop;
+                    AppendLog("Push stop mode: " + pushStop);
+                    if (pushStop == PushStopMode.Volume && syringe.Legacy)
+                        problems.Add("PushStopMode=Volume は legacy_5.0 では使えない（量の単位が確かめられないため）");
+                    if (problems.Count > 0)
+                    {
+                        foreach (string p in problems)
+                            AppendLog("Pre-start check failed: " + p);
+                        AppendLog("Sequence not started.");
+                        return;
+                    }
+                    syringePrepared = true;
+                    _syringeSession.Prepare();
+
+                    _smps.SyringeName = syringe.Name;
+                    _smps.SyringeDiameterMm = syringe.DiameterMm;
+                    _camera.SyringeName = syringe.Name;
+                    _camera.SyringeDiameterMm = syringe.DiameterMm;
+                    _conditionRecords = new ConditionRecordWriter(AppPaths.EsiLogDirectory, experimentId);
+                    AppendLog("Condition records: " + _conditionRecords.Path);
 
                     if (!_aiLogger.IsRunning)
                     {
@@ -410,6 +500,8 @@ namespace ESIcontrol
 
                         ConditionPoint c = conditions[condIndex];
                         string conditionId = $"{experimentId}_condition_{condIndex + 1:D3}";
+                        _lastCameraOutcome = null;
+                        _cameraStateBefore = CheckCameraStatus();
 
                         // 現在の計測条件をGUIへ反映
                         ShowOperatingCondition(
@@ -433,12 +525,12 @@ namespace ESIcontrol
                         // 初期化
                         _pump.Stop();
                         _pump.ClearWithdrawDispensed();
-                        _pump.SetVolumeMl(10.0);
+                        _syringeSession.SetVolumeLimit();
 
                         // Withdraw
                         _pump.SetDirectionWithdraw();
                         _valve.Change(c.WithdrawPosition);
-                        _pump.SetRate(c.FlowRateWithdrawMlMin, "MM");
+                        _syringeSession.SetRate(c.FlowRateWithdrawMlMin);
                         _pump.Run();
                         AppendLog("Withdraw started.");
                         await Task.Delay(c.TimeWithdrawMs, token);
@@ -454,15 +546,30 @@ namespace ESIcontrol
                         AppendLog($"HV enabled at {c.HvKv:F3} kV");
 
                         // Infuse（オフセット送り）
+                        // CSV に pushVolumeUl・pushRateUlMin がなければ、今と同じ（補充の速さで timeInfuseOffset だけ押す）。
+                        bool stopByVolume = pushStop == PushStopMode.Volume && c.PushByVolume;
+                        AppendLog(
+                            $"Infuse offset: syringe={syringe.Name}, " +
+                            $"V={c.PushVolumeMl * 1000.0:0.###} uL, rate={c.PushRateMlMin * 1000.0:0.###} uL/min, " +
+                            $"t={c.TimeInfuseOffsetMs * 0.001:0.000} s, " +
+                            (c.PushByVolume ? "from pushVolumeUl/pushRateUlMin" : "from timeInfuseOffset at withdraw rate") +
+                            (stopByVolume ? ", stopped by pump volume (VOL)" : ", stopped by time"));
                         _pump.ClearInfuseDispensed();
                         _pump.SetDirectionInfuse();
                         _valve.Change(_infusePosition);
                         SetPhase("Infuse offset");
-                        _pump.SetRate(c.FlowRateWithdrawMlMin, "MM");
+                        if (stopByVolume)
+                            _syringeSession.SetPushVolume(c);
+                        _syringeSession.SetPushRate(c);
                         _pump.Run();
-                        await Task.Delay(c.TimeInfuseOffsetMs, token);
+                        await Task.Delay(
+                            c.TimeInfuseOffsetMs + (stopByVolume ? EsiSettings.PushVolumeModeMarginMs : 0), token);
+                        if (stopByVolume)
+                            LogPushDispensed(c);
                         _pump.Stop();
                         _pump.Stop();
+                        if (stopByVolume)
+                            _syringeSession.SetVolumeLimit();   // 送液の窓に向けて VOL を容量に戻す
 
                         await RunInfuseWindowAsync(
                             c,
@@ -480,6 +587,7 @@ namespace ESIcontrol
                         AppendLog("MFC off");
 
                         SetPhase("Condition done");
+                        _conditionRecords.Write(BuildConditionRecord(c, condIndex + 1, experimentId, conditionId));
 
                         await Task.Delay(1000, token);
                     }
@@ -495,6 +603,12 @@ namespace ESIcontrol
                 finally
                 {
                     await SafeStop();
+                    if (syringePrepared)
+                    {
+                        // legacy 以外：ポンプを起動時と同じ DIA 5 と元の量の単位に戻す
+                        try { _syringeSession.Restore(); }
+                        catch (Exception ex) { AppendLog("Pump restore failed: " + ex.Message); }
+                    }
                 }
             });
 
@@ -505,8 +619,72 @@ namespace ESIcontrol
             if (!_closing)
             {
                 btnStartSequence.Enabled = _initialized;
+                cmbSyringe.Enabled = true;
                 SetPhase("Idle");
                 AppendLog("Sequence finished.");
+            }
+        }
+
+        /// <summary>条件の記録（conditions_&lt;実験ID&gt;.jsonl の 1 行）。</summary>
+        private Dictionary<string, object> BuildConditionRecord(
+            ConditionPoint c, int index, string experimentId, string conditionId)
+        {
+            SyringeDefinition s = _syringeSession.Syringe;
+            return new Dictionary<string, object>
+            {
+                ["experimentId"] = experimentId,
+                ["conditionId"] = conditionId,
+                ["conditionIndex"] = index,
+                ["finishedAt"] = DateTimeOffset.Now.ToString("O"),
+                ["syringeName"] = s.Name,
+                ["syringeDiameterMm"] = s.DiameterMm,
+                ["syringeCapacityUl"] = s.CapacityUl,
+                ["rateUnit"] = _syringeSession.RateUnit,
+                ["hvKv"] = c.HvKv,
+                ["flowInfuseMlMin"] = c.FlowRateInfuseMlMin,
+                ["flowWithdrawMlMin"] = c.FlowRateWithdrawMlMin,
+                ["timeInfuseMs"] = c.TimeInfuseMs,
+                ["timeWithdrawMs"] = c.TimeWithdrawMs,
+                ["timeInfuseOffsetMs"] = c.TimeInfuseOffsetMs,
+                ["infuseVolumeMl"] = c.InfuseVolumeMl,
+                ["withdrawVolumeMl"] = c.WithdrawVolumeMl,
+                ["pushVolumeUl"] = c.PushVolumeMl * 1000.0,
+                ["pushRateUlMin"] = c.PushRateMlMin * 1000.0,
+                ["pushSpecifiedByCsv"] = c.PushByVolume,
+                ["pushStopMode"] = (PushStop == PushStopMode.Volume && c.PushByVolume) ? "Volume" : "Time",
+                ["cameraFailurePolicy"] = CameraPolicy.ToString(),
+                ["cameraStateBefore"] = _cameraStateBefore,
+                ["cameraResult"] = (_lastCameraOutcome == null || _lastCameraOutcome.Ok) ? "ok" : "カメラ失敗",
+                ["cameraCommandsPublished"] = _lastCameraOutcome?.PublishedCount,
+                ["cameraFailedCommandIds"] = _lastCameraOutcome?.FailedIds.ToArray() ?? new string[0],
+                ["cameraTimedOutCommandIds"] = _lastCameraOutcome?.TimedOutIds.ToArray() ?? new string[0],
+                ["cameraPublicationError"] = _lastCameraOutcome?.PublicationError,
+            };
+        }
+
+        /// <summary>条件の前に Camera/status.json を読み、state が error なら警告する（命令は何も送らない）。</summary>
+        private string CheckCameraStatus()
+        {
+            if (!CameraStatusFile.TryRead(CameraStatusFile.DefaultPath, out string state, out string lastError))
+                return null;
+            if (string.Equals(state, "error", StringComparison.OrdinalIgnoreCase))
+                AppendLog("WARNING: camera status is error before this condition" +
+                          (string.IsNullOrEmpty(lastError) ? "." : ": " + lastError));
+            return state;
+        }
+
+        /// <summary>VOL で止める方式のとき、ポンプの積算量（DIS）を読んでログに出す。</summary>
+        private void LogPushDispensed(ConditionPoint c)
+        {
+            try
+            {
+                PumpController.DispensedVolume d = _pump.GetDispensed();
+                AppendLog($"Infuse offset dispensed (DIS): {d.InfuseMl * 1000.0:0.###} uL " +
+                          $"(target {c.PushVolumeMl * 1000.0:0.###} uL, raw {d.Raw})");
+            }
+            catch (Exception ex)
+            {
+                AppendLog("Infuse offset dispensed volume could not be read: " + ex.Message);
             }
         }
 
@@ -555,7 +733,7 @@ namespace ESIcontrol
         /// 必要な列: flowInfuseMlMin, flowWithdrawMlMin, timeInfuseMs,
         ///           hvKv, withdrawPosition, flowRateGas, timeInfuseOffset
         /// </summary>
-        private List<ConditionPoint> LoadConditionsFromCsv(string path)
+        internal static List<ConditionPoint> LoadConditionsFromCsv(string path, Action<string> log)
         {
             var list = new List<ConditionPoint>();
 
@@ -631,6 +809,16 @@ namespace ESIcontrol
                     cp.SmpsDwellSec = ParseDoubleOpt(f, col, "dwellTimeSec", cp.SmpsDwellSec);
                     cp.SmpsSettlingSec = ParseDoubleOpt(f, col, "settlingTimeSec", cp.SmpsSettlingSec);
 
+                    // 先押しを量と速さで指定（任意。2 列とも書いたときだけ有効。timeInfuseOffset は使わない）
+                    bool hasPushVolume = HasValue(f, col, "pushVolumeUl");
+                    bool hasPushRate = HasValue(f, col, "pushRateUlMin");
+                    if (hasPushVolume != hasPushRate)
+                        throw new Exception("pushVolumeUl and pushRateUlMin must be given together.");
+                    if (hasPushVolume)
+                        cp.ApplyPushVolumeAndRate(
+                            ParseDouble(f, col, "pushVolumeUl"),
+                            ParseDouble(f, col, "pushRateUlMin"));
+
                     cp.Validate();
 
                     list.Add(cp);
@@ -638,7 +826,7 @@ namespace ESIcontrol
                 catch (Exception ex)
                 {
                     // 行番号(1始まり)付きで通知して、その行はスキップ
-                    AppendLog($"CSV parse error at line {i + 1}: {ex.Message}");
+                    log($"CSV parse error at line {i + 1}: {ex.Message}");
                 }
             }
 
@@ -670,6 +858,13 @@ namespace ESIcontrol
             // 300000 のような整数のほか 3e5 等も許容
             return (int)Math.Round(
                 double.Parse(fields[idx], NumberStyles.Float, CultureInfo.InvariantCulture));
+        }
+
+        private static bool HasValue(string[] fields, Dictionary<string, int> col, string name)
+        {
+            if (!col.ContainsKey(name)) return false;
+            int idx = col[name];
+            return idx < fields.Length && !string.IsNullOrWhiteSpace(fields[idx]);
         }
 
         private static double ParseDoubleOpt(string[] fields, Dictionary<string, int> col, string name, double def)
@@ -861,6 +1056,11 @@ namespace ESIcontrol
         public double InfuseVolumeMl;
         public double WithdrawVolumeMl;
 
+        // 先押し（Infuse offset）。既定は変更前と同じ「補充の速さで TimeInfuseOffsetMs だけ押す」。
+        public double PushRateMlMin;   // 先押しの速さ [mL/min]
+        public double PushVolumeMl;    // 先押しの量 [mL]
+        public bool PushByVolume;      // CSV の pushVolumeUl・pushRateUlMin で指定したとき true
+
         public double HvKv;
         public int WithdrawPosition;
         public double GasFlowLpm;
@@ -899,6 +1099,42 @@ namespace ESIcontrol
             InfuseVolumeMl =
                 FlowRateInfuseMlMin * TimeInfuseMs / 60000.0 +
                 FlowRateWithdrawMlMin * TimeInfuseOffsetMs / 60000.0;
+            WithdrawVolumeMl = FlowRateWithdrawMlMin * (double)(TimeWithdrawMs) / 60000.0;
+
+            PushRateMlMin = FlowRateWithdrawMlMin;
+            PushVolumeMl = FlowRateWithdrawMlMin * TimeInfuseOffsetMs / 60000.0;
+            PushByVolume = false;
+        }
+
+        /// <summary>
+        /// 先押しを量 [µL] と速さ [µL/min] で決める。押す時間 = 量 ÷ 速さ。
+        /// 補充（TimeWithdrawMs・InfuseVolumeMl・WithdrawVolumeMl）も同じ量で計算し直す。
+        /// 量と速さは体積で送るので、内径の換算はポンプが行い、どのシリンジでも同じ量・速さになる。
+        /// </summary>
+        public void ApplyPushVolumeAndRate(double pushVolumeUl, double pushRateUlMin)
+        {
+            RequireFinite(pushVolumeUl, "pushVolumeUl");
+            RequireFinite(pushRateUlMin, "pushRateUlMin");
+            if (pushVolumeUl < 0.0)
+                throw new InvalidOperationException("pushVolumeUl must not be negative.");
+            if (pushRateUlMin <= 0.0)
+                throw new InvalidOperationException("pushRateUlMin must be positive.");
+            if (!PumpLimits.IsSendableNumber(pushRateUlMin))
+                throw new InvalidOperationException(
+                    "pushRateUlMin cannot be sent exactly as RAT ... UM (max 4 digits, 3 decimals).");
+            if (!PumpLimits.IsSendableNumber(pushVolumeUl))
+                throw new InvalidOperationException(
+                    "pushVolumeUl cannot be sent exactly as VOL (max 4 digits, 3 decimals).");
+
+            PushByVolume = true;
+            PushVolumeMl = pushVolumeUl / 1000.0;
+            PushRateMlMin = pushRateUlMin / 1000.0;
+            TimeInfuseOffsetMs = (int)Math.Round(pushVolumeUl / pushRateUlMin * 60000.0);
+
+            // 補充は「送液の量」＋「先押しの量」を補充の速さで吸う（変更前の式の先押し分を量で置き換えたもの）
+            TimeWithdrawMs = (int)(TimeInfuseMs * FlowRateInfuseMlMin / FlowRateWithdrawMlMin * 1.00) +
+                             (int)Math.Round(PushVolumeMl / FlowRateWithdrawMlMin * 60000.0);
+            InfuseVolumeMl = FlowRateInfuseMlMin * TimeInfuseMs / 60000.0 + PushVolumeMl;
             WithdrawVolumeMl = FlowRateWithdrawMlMin * (double)(TimeWithdrawMs) / 60000.0;
         }
 

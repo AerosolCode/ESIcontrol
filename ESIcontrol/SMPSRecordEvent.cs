@@ -40,6 +40,10 @@ namespace ESIcontrol
         public string ConditionId { get; set; }
         public DateTimeOffset? MustCompleteBy { get; set; }
 
+        /// <summary>使ったシリンジ（記録用。DmaCpcWatcherGui は読まずに無視する）。</summary>
+        public string SyringeName { get; set; }
+        public double? SyringeDiameterMm { get; set; }
+
         /// <summary>
         /// true の場合、sampleName にタイムスタンプIDを付与して各ファイルを区別する。
         /// </summary>
@@ -250,6 +254,8 @@ namespace ESIcontrol
                 snapshot.CommandId = id;
                 snapshot.RequestedAt = DateTimeOffset.Now.ToString("O");
                 snapshot.MustCompleteBy = MustCompleteBy;
+                snapshot.SyringeName = SyringeName;
+                snapshot.SyringeDiameterMm = SyringeDiameterMm;
 
                 if (AppendTimestampToSampleName)
                     snapshot.SampleName = $"{_template.SampleName}_{id}";
@@ -310,6 +316,8 @@ namespace ESIcontrol
         public string RequestedAt { get; set; }
         public DateTimeOffset? MustCompleteBy { get; set; }
         public string SampleName { get; set; } = "NaCl_log_test_001";
+        public string SyringeName { get; set; }
+        public double? SyringeDiameterMm { get; set; }
 
         public string ScanMode { get; set; } = "log";
         public double StartHv { get; set; } = 10.0;

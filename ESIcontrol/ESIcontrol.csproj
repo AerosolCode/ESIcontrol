@@ -71,6 +71,7 @@
     <Reference Include="System.Buffers, Version=4.0.5.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51, processorArchitecture=MSIL">
       <HintPath>..\packages\System.Buffers.4.6.1\lib\net462\System.Buffers.dll</HintPath>
     </Reference>
+    <Reference Include="System.Configuration" />
     <Reference Include="System.Core" />
     <Reference Include="System.Drawing.Common, Version=10.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51, processorArchitecture=MSIL">
       <HintPath>..\packages\System.Drawing.Common.10.0.5\lib\net462\System.Drawing.Common.dll</HintPath>
@@ -112,10 +113,17 @@
     <Compile Include="AppPaths.cs" />
     <Compile Include="BufferedAILogger.cs" />
     <Compile Include="cameraRecordEvent.cs" />
+    <Compile Include="ConditionRecordWriter.cs" />
+    <Compile Include="DeviceInterfaces.cs" />
+    <Compile Include="CameraOutcome.cs" />
+    <Compile Include="EsiSettings.cs" />
     <Compile Include="DinoRecorder.cs" />
     <Compile Include="HvController.cs" />
     <Compile Include="MfcController.cs" />
+    <Compile Include="PumpCommandText.cs" />
     <Compile Include="PumpController.cs" />
+    <Compile Include="PumpLimits.cs" />
+    <Compile Include="PumpResponse.cs" />
     <Compile Include="MainForm.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -125,6 +133,8 @@
     <Compile Include="Program.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="SMPSRecordEvent.cs" />
+    <Compile Include="SyringeCatalog.cs" />
+    <Compile Include="SyringeSession.cs" />
     <Compile Include="ValveController.cs" />
     <EmbeddedResource Include="MainForm.resx">
       <DependentUpon>MainForm.cs</DependentUpon>
@@ -139,6 +149,9 @@
       <DependentUpon>Resources.resx</DependentUpon>
     </Compile>
     <None Include="packages.config" />
+    <None Include="syringes.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <None Include="shared-root.txt">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

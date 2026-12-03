@@ -1,0 +1,4 @@
+﻿flowInfuseMlMin,flowWithdrawMlMin,timeInfuseMs,hvKv,withdrawPosition,flowRateGas,timeInfuseOffset,cameraIntervalSec,startHv,stopHv,pointsPerDecade,dwellTimeSec,settlingTimeSec,cameraStartDelaySec,smpsStartDelaySec,smpsMarginSec
+0.001,0.05,420000,2.30,2,0.5,4800,60,50,5000,12,5,5,10,150,10
+0.001,0.05,420000,2.30,2,0.5,4800,60,50,5000,12,5,5,10,150,10
+0.001,0.05,420000,2.30,2,0.5,4800,60,50,5000,12,5,5,10,150,10
