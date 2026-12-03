@@ -159,6 +159,47 @@ namespace ESIcontrol
             }
         }
 
+        /// <summary>
+        /// CameraFailurePolicy=Continue 用。WaitForPublishedCommandsAsync と同じ待ち方（全体で timeout）だが、
+        /// 失敗・時間切れ・命令ファイルの書き込み失敗を例外にせず、結果として返す。中止（token）だけは例外。
+        /// </summary>
+        public async Task<CameraOutcome> CollectOutcomeAsync(TimeSpan timeout, CancellationToken token)
+        {
+            string[] ids;
+            var outcome = new CameraOutcome();
+            lock (_commandLock)
+            {
+                ids = _publishedCommandIds.ToArray();
+                outcome.PublicationError = _publicationError;
+            }
+            outcome.PublishedCount = ids.Length;
+
+            var pending = new List<string>(ids);
+            DateTime deadline = DateTime.UtcNow + timeout;
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                foreach (string id in pending.ToArray())
+                {
+                    if (File.Exists(Path.Combine(_doneDir, id + ".json")))
+                        pending.Remove(id);
+                    else if (File.Exists(Path.Combine(_errorDir, id + ".json")))
+                    {
+                        pending.Remove(id);
+                        outcome.FailedIds.Add(id);
+                    }
+                }
+                if (pending.Count == 0) break;
+                if (DateTime.UtcNow >= deadline)
+                {
+                    outcome.TimedOutIds.AddRange(pending);
+                    break;
+                }
+                await Task.Delay(200, token).ConfigureAwait(false);
+            }
+            return outcome;
+        }
+
         private void EnqueueCameraRecordCommand()
         {
             string id = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + "_" +

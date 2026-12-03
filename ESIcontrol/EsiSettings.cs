@@ -22,6 +22,7 @@ namespace ESIcontrol
     internal static class EsiSettings
     {
         public const string PushStopModeKey = "PushStopMode";
+        public const string CameraFailurePolicyKey = "CameraFailurePolicy";
 
         /// <summary>Volume 方式で、計算した押し時間に足す待ち時間 [ms]（ポンプが量で止まるのを待つ余裕）。</summary>
         public const int PushVolumeModeMarginMs = 1000;

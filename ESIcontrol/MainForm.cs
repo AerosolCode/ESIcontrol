@@ -48,6 +48,11 @@ namespace ESIcontrol
         /// <summary>先押しの止め方（App.config の PushStopMode。既定 Time＝今の動き）。</summary>
         internal PushStopMode PushStop { get; set; }
 
+        /// <summary>カメラが失敗したときの方針（App.config の CameraFailurePolicy、既定 Stop＝今の動き）。</summary>
+        internal CameraFailurePolicy CameraPolicy { get; set; }
+        private CameraOutcome _lastCameraOutcome;   // Continue のときの、この条件のカメラの結果
+        private string _cameraStateBefore;          // 条件の前に読んだ Camera/status.json の state
+
         public MainForm() : this(null)
         {
         }
@@ -73,6 +78,7 @@ namespace ESIcontrol
             cmbSyringe.Items.AddRange(_syringes.ToArray());
             cmbSyringe.SelectedIndex = 0;
             PushStop = EsiSettings.ReadEnum(EsiSettings.PushStopModeKey, PushStopMode.Time, AppendLog);
+            CameraPolicy = EsiSettings.ReadEnum(EsiSettings.CameraFailurePolicyKey, CameraFailurePolicy.Stop, AppendLog);
 
             try
             {
@@ -314,7 +320,18 @@ namespace ESIcontrol
 
             // 次条件はDMAのHVがOFFになり、done/errorへ移動するまで開始しない。
             await dmaTask;
-            await _camera.WaitForPublishedCommandsAsync(TimeSpan.FromSeconds(60), token);
+            if (CameraPolicy == CameraFailurePolicy.Continue)
+            {
+                _lastCameraOutcome = await _camera.CollectOutcomeAsync(TimeSpan.FromSeconds(60), token);
+                if (!_lastCameraOutcome.Ok)
+                    AppendLog("WARNING: camera failed in this condition; continuing (CameraFailurePolicy=Continue): " +
+                              _lastCameraOutcome.Describe());
+            }
+            else
+            {
+                // 今の動き：失敗・時間切れは例外でシーケンス全体を止める
+                await _camera.WaitForPublishedCommandsAsync(TimeSpan.FromSeconds(60), token);
+            }
             SetPhase("Infuse complete");
 
             dmaState.Snapshot(out string finalDmaStatus, out int finalCompleted, out string finalCommandId);
@@ -483,6 +500,8 @@ namespace ESIcontrol
 
                         ConditionPoint c = conditions[condIndex];
                         string conditionId = $"{experimentId}_condition_{condIndex + 1:D3}";
+                        _lastCameraOutcome = null;
+                        _cameraStateBefore = CheckCameraStatus();
 
                         // 現在の計測条件をGUIへ反映
                         ShowOperatingCondition(
@@ -633,7 +652,25 @@ namespace ESIcontrol
                 ["pushRateUlMin"] = c.PushRateMlMin * 1000.0,
                 ["pushSpecifiedByCsv"] = c.PushByVolume,
                 ["pushStopMode"] = (PushStop == PushStopMode.Volume && c.PushByVolume) ? "Volume" : "Time",
+                ["cameraFailurePolicy"] = CameraPolicy.ToString(),
+                ["cameraStateBefore"] = _cameraStateBefore,
+                ["cameraResult"] = (_lastCameraOutcome == null || _lastCameraOutcome.Ok) ? "ok" : "カメラ失敗",
+                ["cameraCommandsPublished"] = _lastCameraOutcome?.PublishedCount,
+                ["cameraFailedCommandIds"] = _lastCameraOutcome?.FailedIds.ToArray() ?? new string[0],
+                ["cameraTimedOutCommandIds"] = _lastCameraOutcome?.TimedOutIds.ToArray() ?? new string[0],
+                ["cameraPublicationError"] = _lastCameraOutcome?.PublicationError,
             };
+        }
+
+        /// <summary>条件の前に Camera/status.json を読み、state が error なら警告する（命令は何も送らない）。</summary>
+        private string CheckCameraStatus()
+        {
+            if (!CameraStatusFile.TryRead(CameraStatusFile.DefaultPath, out string state, out string lastError))
+                return null;
+            if (string.Equals(state, "error", StringComparison.OrdinalIgnoreCase))
+                AppendLog("WARNING: camera status is error before this condition" +
+                          (string.IsNullOrEmpty(lastError) ? "." : ": " + lastError));
+            return state;
         }
 
         /// <summary>VOL で止める方式のとき、ポンプの積算量（DIS）を読んでログに出す。</summary>

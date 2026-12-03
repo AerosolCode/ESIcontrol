@@ -115,6 +115,7 @@
     <Compile Include="cameraRecordEvent.cs" />
     <Compile Include="ConditionRecordWriter.cs" />
     <Compile Include="DeviceInterfaces.cs" />
+    <Compile Include="CameraOutcome.cs" />
     <Compile Include="EsiSettings.cs" />
     <Compile Include="DinoRecorder.cs" />
     <Compile Include="HvController.cs" />
