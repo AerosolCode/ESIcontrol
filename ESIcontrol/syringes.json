@@ -1,0 +1,15 @@
+{
+  // シリンジの登録表。ESIcontrol.exe と同じフォルダーに置く（ビルドで自動的にコピーされる）。
+  // 画面の「Syringe」で選ぶ。既定は legacy_5.0（今の動き）で、この表に書かなくても必ず先頭に入る。
+  //   name        : 画面とログ・記録に出る名前
+  //   diameterMm  : 内径 [mm]。NE-1000 に DIA で送る（0.1〜50.0 mm、小数点以下 3 桁まで）
+  //   capacityUl  : 容量 [µL]。VOL（ポンプが自分で止まる量）と、補充量の検査（容量の 90% まで）に使う
+  // 内径の出典：島津ジーエルシー_シリンジ（ハミルトン）.pdf（P:\ESI\1.Manual\）
+  "syringes": [
+    { "name": "Hamilton_1000uL", "diameterMm": 4.61, "capacityUl": 1000 },
+    { "name": "Hamilton_500uL",  "diameterMm": 3.26, "capacityUl": 500 },
+    { "name": "Hamilton_250uL",  "diameterMm": 2.30, "capacityUl": 250 },
+    { "name": "Hamilton_100uL",  "diameterMm": 1.46, "capacityUl": 100 },
+    { "name": "Hamilton_50uL",   "diameterMm": 1.03, "capacityUl": 50 }
+  ]
+}

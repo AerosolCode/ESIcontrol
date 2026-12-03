@@ -41,10 +41,17 @@ namespace ESIcontrol.Tests
 
         public double DiameterMm = double.NaN;
         public string VolumeUnits = "UL";
+        public double VolumeValue = 10.0;
+        /// <summary>DIA の読み返しをわざとずらす（読み返しの検査のテスト用）。</summary>
+        public double DiameterReadbackOffset = 0.0;
 
         public FakePump()
         {
             Responses["DIS"] = () => "00SI0.000W0.000" + VolumeUnits;
+            Responses["DIA"] = () => "00S" + (DiameterMm + DiameterReadbackOffset).ToString("0.000",
+                System.Globalization.CultureInfo.InvariantCulture) + "";
+            Responses["VOL"] = () => "00S" + VolumeValue.ToString("0.000",
+                System.Globalization.CultureInfo.InvariantCulture) + VolumeUnits + "";
         }
 
         protected void Send(string command)
@@ -61,7 +68,11 @@ namespace ESIcontrol.Tests
 
         public void SetRate(double valueMlMin, string Unit) { Send(PumpCommandText.Rate(valueMlMin, Unit)); }
         public void Run() { Send(PumpCommandText.Run); }
-        public void SetVolumeMl(double volumeMl) { Send(PumpCommandText.Volume(volumeMl)); }
+        public void SetVolumeMl(double volumeMl) { VolumeValue = volumeMl; Send(PumpCommandText.Volume(volumeMl)); }
+        public void SetVolumeUl(double volumeUl) { VolumeValue = volumeUl; Send(PumpCommandText.Volume(volumeUl)); }
+        public virtual void SetVolumeUnits(string units) { VolumeUnits = units; Send(PumpCommandText.VolumeUnits(units)); }
+        public string QueryDiameter() { return SendAndRead(PumpCommandText.QueryDiameter); }
+        public string QueryVolume() { return SendAndRead(PumpCommandText.QueryVolume); }
         public void ClearWithdrawDispensed() { Send(PumpCommandText.ClearWithdraw); }
         public void ClearInfuseDispensed() { Send(PumpCommandText.ClearInfuse); }
         public void Stop() { Send(PumpCommandText.Stop); }

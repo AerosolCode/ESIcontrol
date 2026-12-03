@@ -19,6 +19,16 @@ namespace ESIcontrol
         void SetDirectionInfuse();
         string GetVersion();
         PumpController.DispensedVolume GetDispensed();
+
+        // シリンジの切り替え用（legacy_5.0 では使わない）
+        /// <summary>「Volume to be Dispensed」を、今の量の単位のままの数値で送る（VOL n）。</summary>
+        void SetVolumeUl(double volumeUl);
+        /// <summary>量の単位を固定する（VOL UL / VOL ML）。</summary>
+        void SetVolumeUnits(string units);
+        /// <summary>内径の問い合わせ（DIA）。返答の文字列をそのまま返す。</summary>
+        string QueryDiameter();
+        /// <summary>「Volume to be Dispensed」と単位の問い合わせ（VOL）。返答の文字列をそのまま返す。</summary>
+        string QueryVolume();
     }
 
     /// <summary>流路切り替えバルブ（VA-21）への命令。実機は ValveController。</summary>

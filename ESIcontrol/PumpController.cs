@@ -94,6 +94,26 @@ namespace ESIcontrol
             Send(PumpCommandText.Stop);
         }
 
+        public void SetVolumeUl(double volumeUl)
+        {
+            Send(PumpCommandText.Volume(volumeUl));
+        }
+
+        public void SetVolumeUnits(string units)
+        {
+            Send(PumpCommandText.VolumeUnits(units));
+        }
+
+        public string QueryDiameter()
+        {
+            return SendAndRead(PumpCommandText.QueryDiameter);
+        }
+
+        public string QueryVolume()
+        {
+            return SendAndRead(PumpCommandText.QueryVolume);
+        }
+
         public void Diameter(double valueMM)
         {
             Send(PumpCommandText.Diameter(valueMM));

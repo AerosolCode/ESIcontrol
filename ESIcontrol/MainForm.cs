@@ -40,6 +40,11 @@ namespace ESIcontrol
         private int _smpsIntervalMs = 300000;     // Y: infuse区間中のSMPS記録間隔[ms]
         private const int DmaSafetyMarginMs = 30000;
 
+        // シリンジの登録表（syringes.json）と、実行中のシーケンスで使っているシリンジ
+        private readonly List<SyringeDefinition> _syringes;
+        private SyringeSession _syringeSession;
+        private ConditionRecordWriter _conditionRecords;
+
         public MainForm() : this(null)
         {
         }
@@ -59,6 +64,11 @@ namespace ESIcontrol
                 AppPaths.EsiLogDirectory,
                 "ESIcontrol_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".log"
             );
+
+            // シリンジの選択欄。既定は先頭の legacy_5.0（今の動き）。
+            _syringes = SyringeCatalog.Load(SyringeCatalog.DefaultPath, AppendLog);
+            cmbSyringe.Items.AddRange(_syringes.ToArray());
+            cmbSyringe.SelectedIndex = 0;
 
             try
             {
@@ -187,6 +197,7 @@ namespace ESIcontrol
                 $"Condition {index} / {total}\r\n" +
                 $"Experiment     : {experimentId ?? "--"}\r\n" +
                 $"Condition ID   : {conditionId ?? "--"}\r\n" +
+                $"Syringe        : {_syringeSession?.Syringe?.ToString() ?? "--"}\r\n" +
                 $"Operation      : {operationPhase}\r\n" +
                 $"Infuse elapsed : {infuseElapsedSec:F1} s\r\n" +
                 $"Infuse remain  : {Math.Max(0.0, infuseRemainingSec):F1} s\r\n" +
@@ -241,7 +252,7 @@ namespace ESIcontrol
             _smps.BeginBatch();
 
             var dmaState = new DmaScheduleState();
-            _pump.SetRate(c.FlowRateInfuseMlMin, "MM");
+            _syringeSession.SetRate(c.FlowRateInfuseMlMin);
 
             var infuseClock = Stopwatch.StartNew();
             _pump.Run();
@@ -369,6 +380,20 @@ namespace ESIcontrol
             await RunSequenceAsync();
         }
 
+        /// <summary>画面のシリンジの選択を名前で変える（テスト用）。見つからなければ false。</summary>
+        internal bool SelectSyringe(string name)
+        {
+            foreach (object item in cmbSyringe.Items)
+            {
+                if (item is SyringeDefinition s && string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    cmbSyringe.SelectedItem = item;
+                    return true;
+                }
+            }
+            return false;
+        }
+
         /// <summary>シーケンス本体（Start ボタンの処理）。テストからも呼べるように分けた。</summary>
         internal async Task RunSequenceAsync()
         {
@@ -391,6 +416,8 @@ namespace ESIcontrol
 
             _sequenceRunning = true;
             btnStartSequence.Enabled = false;
+            SyringeDefinition syringe = cmbSyringe.SelectedItem as SyringeDefinition ?? SyringeCatalog.CreateLegacy();
+            cmbSyringe.Enabled = false;   // シーケンス中はシリンジを変えられない
             string experimentId = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + "_" +
                 Guid.NewGuid().ToString("N").Substring(0, 8);
 
@@ -398,6 +425,7 @@ namespace ESIcontrol
             // 後始末は finally の1経路に集約する（STOP/正常終了/例外いずれでもここを通る）。
             _sequenceTask = Task.Run(async () =>
             {
+                bool syringePrepared = false;
                 try
                 {
                     string conditionsCsvPath = AppPaths.ConditionsCsv;
@@ -411,6 +439,27 @@ namespace ESIcontrol
                         AppendLog("No conditions to run. Aborting.");
                         return;
                     }
+
+                    // シリンジ：legacy_5.0 なら命令は変更前と同じ。それ以外は開始前の検査と DIA・単位の読み返し。
+                    _syringeSession = new SyringeSession(_pump, syringe, AppendLog);
+                    AppendLog("Syringe: " + syringe);
+                    List<string> problems = SyringePlanCheck.Check(syringe, conditions);
+                    if (problems.Count > 0)
+                    {
+                        foreach (string p in problems)
+                            AppendLog("Pre-start check failed: " + p);
+                        AppendLog("Sequence not started.");
+                        return;
+                    }
+                    syringePrepared = true;
+                    _syringeSession.Prepare();
+
+                    _smps.SyringeName = syringe.Name;
+                    _smps.SyringeDiameterMm = syringe.DiameterMm;
+                    _camera.SyringeName = syringe.Name;
+                    _camera.SyringeDiameterMm = syringe.DiameterMm;
+                    _conditionRecords = new ConditionRecordWriter(AppPaths.EsiLogDirectory, experimentId);
+                    AppendLog("Condition records: " + _conditionRecords.Path);
 
                     if (!_aiLogger.IsRunning)
                     {
@@ -447,12 +496,12 @@ namespace ESIcontrol
                         // 初期化
                         _pump.Stop();
                         _pump.ClearWithdrawDispensed();
-                        _pump.SetVolumeMl(10.0);
+                        _syringeSession.SetVolumeLimit();
 
                         // Withdraw
                         _pump.SetDirectionWithdraw();
                         _valve.Change(c.WithdrawPosition);
-                        _pump.SetRate(c.FlowRateWithdrawMlMin, "MM");
+                        _syringeSession.SetRate(c.FlowRateWithdrawMlMin);
                         _pump.Run();
                         AppendLog("Withdraw started.");
                         await Task.Delay(c.TimeWithdrawMs, token);
@@ -472,7 +521,7 @@ namespace ESIcontrol
                         _pump.SetDirectionInfuse();
                         _valve.Change(_infusePosition);
                         SetPhase("Infuse offset");
-                        _pump.SetRate(c.FlowRateWithdrawMlMin, "MM");
+                        _syringeSession.SetRate(c.FlowRateWithdrawMlMin);
                         _pump.Run();
                         await Task.Delay(c.TimeInfuseOffsetMs, token);
                         _pump.Stop();
@@ -494,6 +543,7 @@ namespace ESIcontrol
                         AppendLog("MFC off");
 
                         SetPhase("Condition done");
+                        _conditionRecords.Write(BuildConditionRecord(c, condIndex + 1, experimentId, conditionId));
 
                         await Task.Delay(1000, token);
                     }
@@ -509,6 +559,12 @@ namespace ESIcontrol
                 finally
                 {
                     await SafeStop();
+                    if (syringePrepared)
+                    {
+                        // legacy 以外：ポンプを起動時と同じ DIA 5 と元の量の単位に戻す
+                        try { _syringeSession.Restore(); }
+                        catch (Exception ex) { AppendLog("Pump restore failed: " + ex.Message); }
+                    }
                 }
             });
 
@@ -519,9 +575,36 @@ namespace ESIcontrol
             if (!_closing)
             {
                 btnStartSequence.Enabled = _initialized;
+                cmbSyringe.Enabled = true;
                 SetPhase("Idle");
                 AppendLog("Sequence finished.");
             }
+        }
+
+        /// <summary>条件の記録（conditions_&lt;実験ID&gt;.jsonl の 1 行）。</summary>
+        private Dictionary<string, object> BuildConditionRecord(
+            ConditionPoint c, int index, string experimentId, string conditionId)
+        {
+            SyringeDefinition s = _syringeSession.Syringe;
+            return new Dictionary<string, object>
+            {
+                ["experimentId"] = experimentId,
+                ["conditionId"] = conditionId,
+                ["conditionIndex"] = index,
+                ["finishedAt"] = DateTimeOffset.Now.ToString("O"),
+                ["syringeName"] = s.Name,
+                ["syringeDiameterMm"] = s.DiameterMm,
+                ["syringeCapacityUl"] = s.CapacityUl,
+                ["rateUnit"] = _syringeSession.RateUnit,
+                ["hvKv"] = c.HvKv,
+                ["flowInfuseMlMin"] = c.FlowRateInfuseMlMin,
+                ["flowWithdrawMlMin"] = c.FlowRateWithdrawMlMin,
+                ["timeInfuseMs"] = c.TimeInfuseMs,
+                ["timeWithdrawMs"] = c.TimeWithdrawMs,
+                ["timeInfuseOffsetMs"] = c.TimeInfuseOffsetMs,
+                ["infuseVolumeMl"] = c.InfuseVolumeMl,
+                ["withdrawVolumeMl"] = c.WithdrawVolumeMl,
+            };
         }
 
         public async Task BalanceWithdrawToZeroAsync(double correctionRateMlMin, double toleranceMl, Action<string> log)

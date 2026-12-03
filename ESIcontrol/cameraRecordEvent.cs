@@ -31,6 +31,10 @@ namespace ESIcontrol
         public string ExperimentId { get; set; }
         public string ConditionId { get; set; }
 
+        /// <summary>使ったシリンジ（記録用。cameraControl は命令を capture.json にそのまま残す）。</summary>
+        public string SyringeName { get; set; }
+        public double? SyringeDiameterMm { get; set; }
+
         public CameraRecordEvent(string commandsDir, int intervalMs = 60000)
         {
             _commandsDir = commandsDir;
@@ -170,6 +174,8 @@ namespace ESIcontrol
                 priority = 0,
                 experimentId = ExperimentId,
                 conditionId = ConditionId,
+                syringeName = SyringeName,
+                syringeDiameterMm = SyringeDiameterMm,
                 requestedAt = DateTimeOffset.Now.ToString("O")
             };
 

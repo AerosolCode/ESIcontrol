@@ -18,6 +18,14 @@ namespace ESIcontrol
             return string.Format("VOL {0:0.###}", volume);
         }
 
+        /// <summary>量の単位の固定（"UL" または "ML"）。マニュアル 10.4.1 節の VOL &lt;volume units&gt;。</summary>
+        public static string VolumeUnits(string units)
+        {
+            if (units != "UL" && units != "ML")
+                throw new System.ArgumentException("units must be UL or ML", nameof(units));
+            return "VOL " + units;
+        }
+
         public static string Diameter(double valueMM)
         {
             return string.Format("DIA {0:0.###}", valueMM);
@@ -30,5 +38,7 @@ namespace ESIcontrol
         public const string DirectionWithdraw = "DIR WDR";
         public const string DirectionInfuse = "DIR INF";
         public const string QueryDispensed = "DIS";
+        public const string QueryDiameter = "DIA";
+        public const string QueryVolume = "VOL";
     }
 }

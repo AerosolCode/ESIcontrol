@@ -112,12 +112,15 @@
     <Compile Include="AppPaths.cs" />
     <Compile Include="BufferedAILogger.cs" />
     <Compile Include="cameraRecordEvent.cs" />
+    <Compile Include="ConditionRecordWriter.cs" />
     <Compile Include="DeviceInterfaces.cs" />
     <Compile Include="DinoRecorder.cs" />
     <Compile Include="HvController.cs" />
     <Compile Include="MfcController.cs" />
     <Compile Include="PumpCommandText.cs" />
     <Compile Include="PumpController.cs" />
+    <Compile Include="PumpLimits.cs" />
+    <Compile Include="PumpResponse.cs" />
     <Compile Include="MainForm.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -127,6 +130,8 @@
     <Compile Include="Program.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="SMPSRecordEvent.cs" />
+    <Compile Include="SyringeCatalog.cs" />
+    <Compile Include="SyringeSession.cs" />
     <Compile Include="ValveController.cs" />
     <EmbeddedResource Include="MainForm.resx">
       <DependentUpon>MainForm.cs</DependentUpon>
@@ -141,6 +146,9 @@
       <DependentUpon>Resources.resx</DependentUpon>
     </Compile>
     <None Include="packages.config" />
+    <None Include="syringes.json">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
     <None Include="shared-root.txt">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
