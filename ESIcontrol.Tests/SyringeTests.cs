@@ -118,9 +118,9 @@ namespace ESIcontrol.Tests
             Assert.True(run.Log.Contains("Syringe diameter set and confirmed: DIA 1.03 mm"), "読み返しのログ");
             Assert.True(run.Log.Contains("Sequence finished."), "最後まで終わる");
 
-            // 記録：カメラの命令と条件の記録にシリンジ名と内径が入る
-            Assert.True(run.Camera.ReceivedJson.All(j => j.Contains("\"syringeName\": \"Hamilton_50uL\"") &&
-                                                          j.Contains("\"syringeDiameterMm\": 1.03")), "カメラの命令のメタデータ");
+            // カメラの命令は変更前と同じ（シリンジの項目を足さない）。シリンジ名と内径は条件の記録に入る
+            Assert.True(run.Camera.ReceivedJson.Count > 0 && run.Camera.ReceivedJson.All(j => !j.Contains("syringe")),
+                "カメラの命令は変更前と同じ");
             string record = File.ReadAllLines(Directory.GetFiles(AppPaths.EsiLogDirectory, "conditions_*.jsonl").Single()).Single();
             Assert.True(record.Contains("\"syringeName\":\"Hamilton_50uL\"") && record.Contains("\"syringeDiameterMm\":1.03"),
                 "条件の記録：" + record);

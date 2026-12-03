@@ -466,8 +466,6 @@ namespace ESIcontrol
 
                     _smps.SyringeName = syringe.Name;
                     _smps.SyringeDiameterMm = syringe.DiameterMm;
-                    _camera.SyringeName = syringe.Name;
-                    _camera.SyringeDiameterMm = syringe.DiameterMm;
                     _conditionRecords = new ConditionRecordWriter(AppPaths.EsiLogDirectory, experimentId);
                     AppendLog("Condition records: " + _conditionRecords.Path);
 
