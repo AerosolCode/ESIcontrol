@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    機器なしの確認用テスト（ESIcontrol.sln には入れていない）。
+    実行：dotnet run -c Release（このフォルダで）。詳しくは README.md。
+    本体のソース（..\ESIcontrol\*.cs）をそのままコンパイルし、NI-DAQmx は Stubs の代用品を使う。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net472</TargetFramework>
+    <LangVersion>7.3</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <RootNamespace>ESIcontrol.Tests</RootNamespace>
+    <AssemblyName>ESIcontrol.Tests</AssemblyName>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <NoWarn>$(NoWarn);CS0162;CS0168;CS0219;CS4014;CS1998</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\ESIcontrol\*.cs" Exclude="..\ESIcontrol\DinoRecorder.cs;..\ESIcontrol\Program.cs" />
+    <Compile Include="Stubs\*.cs" />
+    <Compile Include="*.cs" />
+    <None Include="data\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\ESIcontrol\syringes.json" Condition="Exists('..\ESIcontrol\syringes.json')" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Configuration" />
+    <PackageReference Include="System.Text.Json" Version="8.0.5" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

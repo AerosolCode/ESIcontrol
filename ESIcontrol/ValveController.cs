@@ -4,7 +4,7 @@ using System.Threading;
 
 namespace ESIcontrol
 {
-    public class ValveController : IDisposable
+    public class ValveController : IValveCommands
     {
         private SerialPort _port;
 

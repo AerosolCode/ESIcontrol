@@ -112,9 +112,11 @@
     <Compile Include="AppPaths.cs" />
     <Compile Include="BufferedAILogger.cs" />
     <Compile Include="cameraRecordEvent.cs" />
+    <Compile Include="DeviceInterfaces.cs" />
     <Compile Include="DinoRecorder.cs" />
     <Compile Include="HvController.cs" />
     <Compile Include="MfcController.cs" />
+    <Compile Include="PumpCommandText.cs" />
     <Compile Include="PumpController.cs" />
     <Compile Include="MainForm.cs">
       <SubType>Form</SubType>

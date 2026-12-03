@@ -16,9 +16,9 @@ namespace ESIcontrol
 {
     public partial class MainForm : Form
     {
-        private PumpController _pump;
+        private IPumpCommands _pump;
         private HvController _hv;
-        private ValveController _valve;
+        private IValveCommands _valve;
         private BufferedAiLogger _aiLogger;
         private CameraRecordEvent _camera;
         private SmpsRecordEvent _smps;
@@ -40,7 +40,15 @@ namespace ESIcontrol
         private int _smpsIntervalMs = 300000;     // Y: infuse区間中のSMPS記録間隔[ms]
         private const int DmaSafetyMarginMs = 30000;
 
-        public MainForm()
+        public MainForm() : this(null)
+        {
+        }
+
+        /// <summary>
+        /// devices を渡すと、ポンプ・バルブをその実装に差し替える（機器なしのテスト用）。
+        /// 通常の起動は引数なしの MainForm() で、従来どおり COM7 / COM5 に接続する。
+        /// </summary>
+        internal MainForm(DeviceOverrides devices)
         {
             InitializeComponent();
             btnStartSequence.Enabled = false;
@@ -55,7 +63,7 @@ namespace ESIcontrol
             try
             {
                 // 起動時に自動接続
-                _pump = new PumpController("COM7");
+                _pump = devices?.Pump ?? new PumpController("COM7");
                 _hv = new HvController("Dev4/ao1", "Dev4/port0/line0");
                 _hv.Initialize();
                 AppendLog("HV controller initialized.");
@@ -64,7 +72,7 @@ namespace ESIcontrol
                 _mfc.Initialize();
                 AppendLog("MFC controller initialized.");
 
-                _valve = new ValveController("COM5");
+                _valve = devices?.Valve ?? new ValveController("COM5");
                 _aiLogger = new BufferedAiLogger(
                     new string[] { "Dev4/ai0", "Dev4/ai1", "Dev4/ai2", "Dev4/ai3" },
                     100.0,
@@ -358,6 +366,12 @@ namespace ESIcontrol
 
         private async void btnStartSequence_Click(object sender, EventArgs e)
         {
+            await RunSequenceAsync();
+        }
+
+        /// <summary>シーケンス本体（Start ボタンの処理）。テストからも呼べるように分けた。</summary>
+        internal async Task RunSequenceAsync()
+        {
             if (!_initialized)
             {
                 AppendLog("Sequence cannot start because initialization did not complete.");
@@ -388,7 +402,7 @@ namespace ESIcontrol
                 {
                     string conditionsCsvPath = AppPaths.ConditionsCsv;
 
-                    List<ConditionPoint> conditions = LoadConditionsFromCsv(conditionsCsvPath);
+                    List<ConditionPoint> conditions = LoadConditionsFromCsv(conditionsCsvPath, AppendLog);
 
                     AppendLog($"Loaded {conditions.Count} condition(s) from {Path.GetFullPath(conditionsCsvPath)}");
 
@@ -555,7 +569,7 @@ namespace ESIcontrol
         /// 必要な列: flowInfuseMlMin, flowWithdrawMlMin, timeInfuseMs,
         ///           hvKv, withdrawPosition, flowRateGas, timeInfuseOffset
         /// </summary>
-        private List<ConditionPoint> LoadConditionsFromCsv(string path)
+        internal static List<ConditionPoint> LoadConditionsFromCsv(string path, Action<string> log)
         {
             var list = new List<ConditionPoint>();
 
@@ -638,7 +652,7 @@ namespace ESIcontrol
                 catch (Exception ex)
                 {
                     // 行番号(1始まり)付きで通知して、その行はスキップ
-                    AppendLog($"CSV parse error at line {i + 1}: {ex.Message}");
+                    log($"CSV parse error at line {i + 1}: {ex.Message}");
                 }
             }
 
