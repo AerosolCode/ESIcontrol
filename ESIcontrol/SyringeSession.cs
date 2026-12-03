@@ -66,6 +66,24 @@ namespace ESIcontrol
         }
 
         /// <summary>
+        /// 送り込む量を、1 回が容量の 90% 以下になるよう等分する [mL]。legacy は容量が分からないので 1 回。
+        /// </summary>
+        public List<double> SplitPrime(double primeVolumeMl)
+        {
+            var list = new List<double>();
+            if (!(primeVolumeMl > 0)) return list;
+            if (IsLegacy)
+            {
+                list.Add(primeVolumeMl);
+                return list;
+            }
+            double maxMl = Syringe.CapacityUl.Value * SyringePlanCheck.MaxFillFraction / 1000.0;
+            int n = Math.Max(1, (int)Math.Ceiling(primeVolumeMl / maxMl - 1e-9));
+            for (int i = 0; i < n; i++) list.Add(primeVolumeMl / n);
+            return list;
+        }
+
+        /// <summary>
         /// シーケンス開始時の準備。legacy では何も送らない。
         /// それ以外で読み返しが一致しなければ InvalidOperationException（シーケンスを始めない）。
         /// </summary>
@@ -160,6 +178,8 @@ namespace ESIcontrol
                 // 先押しの速さ（CSV で指定がなければ補充と同じなので、上の検査に含まれる）
                 if (c.PushByVolume)
                     AddRate(problems, at, "先押しの流量", c.PushRateMlMin, syringe.DiameterMm);
+                if (c.HasPrime)
+                    AddRate(problems, at, "送り込みの流量", c.PrimeRateMlMin, syringe.DiameterMm);
                 AddRate(problems, at, "送液の流量", c.FlowRateInfuseMlMin, syringe.DiameterMm);
             }
             return problems;
